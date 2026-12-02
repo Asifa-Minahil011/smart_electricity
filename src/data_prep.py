@@ -6,6 +6,7 @@ import pandas as pd
 RAW_PATH = "data/household_power_consumption.txt"
 HOURLY_PATH = "data/hourly.csv"
 SPLIT_DATE = "2010-01-01"   # train: before this date, test: from this date
+VAL_DATE = "2009-01-01"     # NEW: validation = 2009, train = before 2009 test: from this date
 
 
 def load_data(path=RAW_PATH, use_cache=True, verbose=False):
@@ -62,7 +63,12 @@ def train_test_split_time(df, split_date=SPLIT_DATE):
     test = df[df.index >= split_date]
     return train, test
 
-
+def train_val_test_split_time(df, val_date=VAL_DATE, split_date=SPLIT_DATE):
+    """Chronological three-way split. Never shuffle time series."""
+    train = df[df.index < val_date]
+    val = df[(df.index >= val_date) & (df.index < split_date)]
+    test = df[df.index >= split_date]
+    return train, val, test
 if __name__ == "__main__":
     hourly = load_data(use_cache=False, verbose=True)   # forces a fresh load + prints stats
     feats = make_features(hourly)
@@ -70,3 +76,5 @@ if __name__ == "__main__":
     print(f"\nFeature rows: {len(feats):,}  |  columns: {list(feats.columns)}")
     print(f"Train: {len(train):,} rows ({train.index.min().date()} to {train.index.max().date()})")
     print(f"Test:  {len(test):,} rows ({test.index.min().date()} to {test.index.max().date()})")
+    VAL_DATE = "2009-01-01"   # train: before 2009, validation: 2009, test: 2010
+
