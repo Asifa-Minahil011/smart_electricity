@@ -70,3 +70,4 @@ def load_profile(appliances, starts):
     for a, s in zip(appliances, starts):
         p[s:s + a.duration_h] += a.power_kw
     return p
+DEFAULT_APPLIANCES = [("Washing machine", 0.5, 2, 18), ("Dishwasher", 1.2, 2, 20), ("EV charger", 3.0, 4, 19)]
