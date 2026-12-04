@@ -8,3 +8,4 @@ models/*.joblib
 !models/best_model.joblib
 .pytest_cache/
 results/
+.venv/

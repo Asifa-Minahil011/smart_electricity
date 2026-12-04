@@ -16,6 +16,10 @@ from src.forecast import (get_forecast, load_model, load_history, forecast_for_d
                           dummy_forecast, get_forecast_interval)
 from src.optimizer import Appliance, DEFAULT_APPLIANCES, optimize, load_profile
 from src.tariff import TARIFF, CURRENCY, hourly_rates, daily_cost
+from src.smart_advisor import build_advice
+from src.energy_waste import detect_energy_waste
+from src.what_if import simulate
+from src.savings_score import compute_savings_score
 from ui.data_input import parse_uploaded_csv
 from ui.house3d import render_house
 from ui.style import (inject_css, brand, kpi_row, banner_bad, tier_of, TIER_COLORS,
@@ -37,10 +41,10 @@ def _history():
 
 
 @st.cache_data(show_spinner=False)
-def _evaluation(_model, _history, limit_kw, step):
+def _evaluation(_model, _history, step):
     from src.evaluate_savings import evaluate
     days = pd.date_range("2010-01-01", _history.index.max().normalize() - pd.Timedelta(days=1), freq=f"{step}D")
-    return evaluate(_model, _history, days, limit_kw)
+    return evaluate(_model, _history, days)
 
 
 def show_chart(ch):
@@ -86,8 +90,6 @@ with st.sidebar:
     elif can_forecast:
         uploaded = st.file_uploader("Hourly CSV (datetime, kw), at least 8 days", type="csv")
         st.caption("The forecast is for the 24 hours after the last timestamp.")
-    st.caption("POWER LIMIT")
-    limit_kw = st.slider("Max total load (kW)", 2.0, 12.0, 6.0, 0.5)
     st.caption("FLEXIBLE APPLIANCES")
     appliances = []
     for name, kw, dur, pref in DEFAULT_APPLIANCES:
@@ -134,26 +136,26 @@ if source == "dummy":
                + (f" Reason: {_html.escape(str(reason))}." if reason else "") + " Every number below is illustrative only.")
 
 # ------------------------------------------------------------------ optimize
-rows, _, _ = optimize(appliances, rates, base_load=forecast, limit_kw=limit_kw)
-base_load = forecast + load_profile(appliances, [r["preferred_start"] for r in rows])
-opt_load = forecast + load_profile(appliances, [r["optimal_start"] for r in rows])
-cost_before, cost_after = daily_cost(base_load, rates), daily_cost(opt_load, rates)
+rows, _, _ = optimize(appliances, rates)
+usual_app_load = load_profile(appliances, [r["preferred_start"] for r in rows])
+opt_app_load = load_profile(appliances, [r["optimal_start"] for r in rows])
+cost_before = daily_cost(usual_app_load, rates)
+cost_after = daily_cost(opt_app_load, rates)
 saving = cost_before - cost_after
 sched = pd.DataFrame(rows)
 tiers = [tier_of(r, list(rates)) for r in rates]
 
 
 def load_chart():
-    df = pd.DataFrame({"Hour": hours, "Usual schedule": base_load, "Optimized schedule": opt_load,
+    df = pd.DataFrame({"Hour": hours, "Usual appliance schedule": usual_app_load, "Optimized appliance schedule": opt_app_load,
                        "Forecast only": forecast}).melt("Hour", var_name="Series", value_name="kW")
-    scale = alt.Scale(domain=["Usual schedule", "Optimized schedule", "Forecast only"], range=[AMBER, GREEN, "#8c82c8"])
+    scale = alt.Scale(domain=["Usual appliance schedule", "Optimized appliance schedule", "Forecast only"], range=[AMBER, GREEN, "#8c82c8"])
     lines = alt.Chart(df).mark_line(strokeWidth=2.5, interpolate="monotone").encode(
         x=alt.X("Hour:Q", axis=alt.Axis(values=list(range(0, 24, 3)), title="Hour of day")),
         y=alt.Y("kW:Q", title="kW"), color=alt.Color("Series:N", scale=scale),
         strokeDash=alt.condition(alt.datum.Series == "Forecast only", alt.value([5, 4]), alt.value([0])),
         tooltip=["Hour", "Series", alt.Tooltip("kW:Q", format=".2f")])
-    rule = alt.Chart(pd.DataFrame({"y": [limit_kw]})).mark_rule(color=RED, strokeDash=[4, 4]).encode(y="y:Q")
-    return style_chart((lines + rule).properties(height=320))
+    return style_chart(lines.properties(height=320))
 
 
 def tariff_chart():
@@ -192,23 +194,21 @@ if page == "Overview":
         ("Cost, usual schedule", f"{CURRENCY}{cost_before:.2f}", "per day", ""),
         ("Cost, optimized", f"{CURRENCY}{cost_after:.2f}", "per day", ""),
         ("Daily saving", f"{CURRENCY}{saving:.2f}",
-         f"{saving / cost_before * 100:.1f}% of the bill" if cost_before else "", "accent"),
-        ("Peak load", f"{opt_load.max():.2f} kW", f"{opt_load.max() - base_load.max():+.2f} kW vs usual · limit {limit_kw:.1f} kW",
-         "good" if opt_load.max() <= base_load.max() else "bad"),
+         f"{saving / cost_before * 100:.1f}% of estimated appliance cost" if cost_before else "", "accent"),
+        ("Peak appliance load", f"{opt_app_load.max():.2f} kW",
+         f"{opt_app_load.max() - usual_app_load.max():+.2f} kW vs usual", ""),
     ])
     if any(r["note"] for r in rows):
-        st.warning("Some appliances cannot fit under the power limit (see the Optimization page). Raise the limit or shorten them.")
+        st.warning("Some appliances could not fit within their requested scheduling windows.")
     st.subheader("Load profile")
     show_chart(load_chart())
-    st.markdown(f'<span class="note">Dashed red line = power limit. Saving comes from moving appliances to cheaper hours '
-                f'under the assumed tariff; it does not depend on forecast accuracy.</span>', unsafe_allow_html=True)
+    st.markdown('<span class="note">Appliance costs are simulations using the assumed appliance ratings and tariff. The household forecast is shown separately; it is not used to calculate appliance costs or whole-house savings.</span>', unsafe_allow_html=True)
 
 elif page == "3D Home":
     if not appliances:
         st.info("Select at least one appliance in the sidebar to see it in the 3D home.")
-    render_house(forecast, rates, rows, limit_kw, CURRENCY, label)
-    st.markdown('<span class="note">Drag the slider (or press Play) to move through the day. Glow colour = tariff tier of that hour. '
-                'Appliances run according to the usual or the optimized schedule; total load = forecast base load + running appliances.</span>',
+    render_house(forecast, rates, rows, CURRENCY, label)
+    st.markdown('<span class="note">Drag the slider or press Play to move through the day. Appliance load and household forecast are displayed separately; they are not combined into an inferred whole-house load.</span>',
                 unsafe_allow_html=True)
 
 elif page == "Forecast":
@@ -275,17 +275,17 @@ elif page == "Optimization":
         step = st.select_slider("Evaluate every N-th day of 2010", [30, 14, 7, 1], value=14)
         if st.button("Run evaluation"):
             with st.spinner("Forecasting and scheduling each test day..."):
-                st.session_state["eval"] = (limit_kw, step, _evaluation(model, history, limit_kw, step))
+                st.session_state["eval"] = (step, _evaluation(model, history, step))
         if "eval" in st.session_state:
-            lim, stp, ev = st.session_state["eval"]
+            stp, ev = st.session_state["eval"]
             if ev.empty:
                 st.info("No days could be evaluated.")
             else:
-                kpi_row([("Days evaluated", f"{len(ev)}", f"limit {lim:.1f} kW", ""),
-                         ("Mean daily saving", f"{CURRENCY}{ev.saving.mean():.2f}", f"{ev.saving_pct.mean():.1f}% of the bill", "accent"),
-                         ("Days above limit", f"{int(ev.over_limit_after.sum())}", f"{int(ev.over_limit_before.sum())} with the usual schedule", ""),
+                kpi_row([("Days evaluated", f"{len(ev)}", "historical test days", ""),
+                         ("Mean daily appliance saving", f"{CURRENCY}{ev.appliance_saving.mean():.2f}",
+                          f"{ev.appliance_saving_pct.mean():.1f}% of estimated appliance cost", "accent"),
                          ("Forecast MAE", f"{ev.forecast_mae.mean():.3f} kW", "mean over these days", "")])
-                st.caption("Plans use the forecast; costs use the actual load. Same script as `python -m src.evaluate_savings`.")
+                st.caption("Savings are simulated appliance-only tariff estimates, not measured household bill savings.")
                 show_df(ev)
     else:
         st.info("Needs the trained model and the dataset.")
@@ -344,5 +344,101 @@ elif page == "Model & Evaluation":
                 st.image(str(f))
 
 else:  # Smart Advisor
-    st.info("Planned, not implemented yet: Smart Energy Advisor, Energy Waste Detective and What-If Simulator. "
-            "They will be shown here once their modules and outputs are available, using real forecast and optimizer results.")
+    advice = build_advice(forecast, source, appliances, rows, rates)
+    waste = detect_energy_waste(forecast, source, appliances, rows, rates)
+    score = compute_savings_score(forecast, source, appliances, rows, rates)
+
+    def money(value):
+        return f"{CURRENCY}{value:.2f}"
+
+    st.subheader("Your appliance savings overview")
+
+    if advice["status"] == "unavailable":
+        st.warning(advice["label"])
+    elif advice["summary"] is None:
+        st.info("Select at least one flexible appliance in the sidebar.")
+    else:
+        summary = advice["summary"]
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Usual appliance cost", money(summary["cost_before"]), "per day")
+        c2.metric("Optimized appliance cost", money(summary["cost_after"]), "per day")
+        c3.metric("Estimated daily saving", money(summary["saving"]),
+                  f'{summary["saving_pct"]:.1f}%')
+        c4.metric(
+            "Savings score",
+            f'{score["score"]:.0f}/100' if score["score"] is not None else "N/A",
+            score["interpretation"] or "Not available",
+        )
+
+    st.caption(advice["label"])
+    st.caption(
+        "These are appliance-only simulations based on entered appliance ratings "
+        "and assumed tariffs, not measured household bill savings."
+    )
+
+    st.subheader("Smart Energy Advisor")
+    if advice["recommendations"]:
+        for rec in advice["recommendations"]:
+            with st.expander(f'{rec["priority"].upper()} · {rec["title"]}'):
+                st.write(rec["message"])
+                if rec["appliances"]:
+                    st.caption("Appliances: " + ", ".join(rec["appliances"]))
+    else:
+        st.info("No recommendations are available for the current inputs.")
+
+    st.subheader("Energy Waste Detective")
+    if waste["status"] == "unavailable":
+        st.info(waste["label"])
+    elif waste["findings"]:
+        for finding in waste["findings"]:
+            with st.expander(f'{finding["severity"].upper()} · {finding["title"]}'):
+                st.write(finding["explanation"])
+                st.write("Suggested action: " + finding["suggested_action"])
+    else:
+        st.info("No potential scheduling issues were detected.")
+
+    st.subheader("What-If Simulator")
+    scenario_changes = {}
+
+    washer = next((a for a in appliances if "wash" in a.name.lower()), None)
+    ev = next((a for a in appliances if "ev" in a.name.lower()), None)
+
+    if washer is not None:
+        scenario_changes[f"Remove {washer.name}"] = {"remove": [washer.name]}
+
+    if ev is not None:
+        scenario_changes[f"Increase {ev.name} power by 25%"] = {
+            "overrides": {
+                ev.name: {"power_kw": round(ev.power_kw * 1.25, 2)}
+            }
+        }
+
+    if scenario_changes:
+        what_if = simulate(appliances, forecast, source, scenario_changes, rates)
+        for name, result in what_if["scenarios"].items():
+            with st.expander(name):
+                if "cost_after" not in result:
+                    st.info(result["label"])
+                else:
+                    st.write(f'Usual cost: {money(result["cost_before"])} per day')
+                    st.write(f'Optimized cost: {money(result["cost_after"])} per day')
+                    st.write(f'Estimated saving: {money(result["saving"])} per day')
+                    comparison = result["vs_baseline"]
+                    if comparison is not None:
+                        st.write(
+                            "Saving change vs baseline: "
+                            + money(comparison["saving_diff"])
+                        )
+                    if result["violations"]:
+                        st.warning(
+                            "Scenario limitations: "
+                            + ", ".join(v["type"] for v in result["violations"])
+                        )
+    else:
+        st.info("Select a washing machine or EV appliance to explore What-If scenarios.")
+
+    st.subheader("Important limitations")
+    for caveat in advice["caveats"]:
+        st.caption("• " + caveat)
+    for limitation in waste["limitations"]:
+        st.caption("• " + limitation)
