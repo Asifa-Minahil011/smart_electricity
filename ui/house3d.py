@@ -17,11 +17,11 @@ TEMPLATE = r"""
   <div id="hud">
     <div id="clock">00:00</div>
     <div id="tier" class="chip">Standard</div>
-    <div class="row"><span>Total load</span><b id="load">0.00 kW</b></div>
+    <div class="row"><span>Appliance load</span><b id="load">0.00 kW</b></div>
     <div id="bar"><div id="barfill"></div><div id="limitmark"></div></div>
     <div class="row small"><span id="limitlbl"></span><span id="pct"></span></div>
-    <div class="row"><span>Cost this hour</span><b id="cost">0.00</b></div>
-    <div class="row small"><span>Forecast base load</span><span id="base">0.00 kW</span></div>
+    <div class="row"><span>Appliance cost this hour</span><b id="cost">0.00</b></div>
+    <div class="row small"><span>Household forecast</span><span id="base">0.00 kW</span></div>
   </div>
   <div id="controls">
     <div class="seg">
@@ -176,23 +176,23 @@ const meterEl = document.createElement("div"); $("labels").appendChild(meterEl);
 function running(a, h){ const s = mode === "after" ? a.after_start : a.before_start; return h >= s && h < s + a.duration; }
 function update(t){
   const [tname, tcol] = tier(hour), col = new THREE.Color(tcol);
-  let total = D.forecast[hour];
+  let total = 0;
   items.forEach(o => { if (running(o.app, hour)) total += o.app.power; });
   items.forEach(o => { const on = running(o.app, hour); o.set(on, col, t); o.on = on; });
   edgeMat.color.set(tcol);
-  const frac = total / D.limit, rc = frac < .6 ? 0x2ee59d : (frac < .9 ? 0xffb84d : 0xff4d6d);
+  const rc = new THREE.Color(tcol).getHex();
   ringMat.emissive.set(rc); ringMat.emissiveIntensity = .8 + .3*Math.sin(t*3);
   $("clock").textContent = String(hour).padStart(2,"0") + ":00";
   const chip = $("tier"); chip.textContent = tname + " · " + D.currency + rates[hour].toFixed(2) + "/kWh"; chip.style.background = tcol;
   $("load").textContent = total.toFixed(2) + " kW";
   $("base").textContent = D.forecast[hour].toFixed(2) + " kW";
   $("cost").textContent = D.currency + (total * rates[hour]).toFixed(3);
-  const bf = $("barfill"); bf.style.width = Math.min(100, frac*100) + "%"; bf.style.background = "#" + new THREE.Color(rc).getHexString();
-  $("limitlbl").textContent = "Limit " + D.limit.toFixed(1) + " kW"; $("pct").textContent = (frac*100).toFixed(0) + "% of limit";
-  $("limitmark").style.right = "0";
+
+
+
   items.forEach(o => { const on = o.on; o.el.className = on ? "on" : ""; o.el.style.setProperty("--c", tcol);
     o.el.innerHTML = "<b>" + o.app.name + "</b> · " + (on ? o.app.power.toFixed(1) + " kW" : "idle"); });
-  meterEl.innerHTML = "<b>Smart meter</b> · " + total.toFixed(2) + " kW"; meterEl.className = "on"; meterEl.style.setProperty("--c", "#" + new THREE.Color(rc).getHexString());
+  meterEl.innerHTML = "<b>Appliance load</b> · " + total.toFixed(2) + " kW"; meterEl.className = "on"; meterEl.style.setProperty("--c", "#" + new THREE.Color(rc).getHexString());
 }
 function project(p, el){
   const v = new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(world.matrixWorld).project(camera);
@@ -226,13 +226,12 @@ setMode("after"); requestAnimationFrame(frame);
 """
 
 
-def render_house(forecast, rates, rows, limit_kw, currency, source_label, height=640):
+def render_house(forecast, rates, rows, currency, source_label, height=640):
     """forecast, rates: 24 values. rows: optimizer schedule rows (dicts)."""
     data = {
         "forecast": [round(float(v), 4) for v in forecast],
         "rates": [round(float(v), 4) for v in rates],
         "currency": currency,
-        "limit": float(limit_kw),
         "appliances": [{"name": r["appliance"], "power": float(r["power_kw"]), "duration": int(r["duration_h"]),
                         "before_start": int(r["preferred_start"]), "after_start": int(r["optimal_start"])} for r in rows],
     }
