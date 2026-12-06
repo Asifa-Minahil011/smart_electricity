@@ -118,12 +118,16 @@ Full numbers: `reports/model_metrics.csv`, `per_horizon_metrics.csv`, `feature_i
 `interval_coverage.csv`.
 
 ## Cost optimization results
-The scheduler plans appliance start times using the forecast; costs are then computed with the
-actual load. Over 42 test days in 2010 (every 7th day, 6 kW household limit, default appliances:
-washing machine, dishwasher, EV charger), the mean daily cost fell from 7.42 to 5.41 (27.8%),
-and days above the limit fell from 17 to 6 (`reports/savings.csv`). The tariff (0.10 / 0.15 / 0.25
-per kWh, in euros) and the appliances are assumptions, and most of the saving comes from moving
-the 3 kW EV charger out of the peak period.
+The scheduler moves the default appliances (washing machine, dishwasher, EV charger) to cheaper
+hours of the assumed time-of-use tariff (0.10 / 0.15 / 0.25 euro per kWh). Savings are computed
+for the appliances only: the household forecast already contains appliance usage, so adding
+appliance load on top of it would double count, and no household power-limit check is made.
+Over 42 evaluated test days in 2010 (every 7th day; 5 days skipped because of missing history),
+the mean daily appliance cost fell from 3.55 to 1.54 euro, an estimated saving of 2.01 euro
+(56.6%). The appliance set and tariff are the same every day, so the saving is identical on each
+day; only the forecast error (mean MAE 0.397 kW) varies between days. The tariff and appliances
+are assumptions, so these are estimates, not a real bill. Reproduce with
+`python -m src.evaluate_savings` (writes `results/savings.csv`).
 
 ## Limitations
 - One household (France, 2006-2010), not an apartment in Pakistan, so absolute levels and habits differ.
