@@ -2,10 +2,6 @@ pandas
 numpy
 scikit-learn
 xgboost
-pandas
-numpy
-scikit-learn
-xgboost
 matplotlib
 seaborn
 streamlit

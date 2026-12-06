@@ -300,7 +300,7 @@ elif page == "Model & Evaluation":
         if "val_RMSE" in mdf.columns and mdf["val_RMSE"].notna().any():
             best = mdf.loc[mdf["val_RMSE"].idxmin(), mdf.columns[0]]
             st.markdown(f'<span class="chip">Selected by lowest validation RMSE: {best}</span>', unsafe_allow_html=True)
-        show_df(mdf.round(3).astype(object).where(mdf.notna(), "n/a"))
+        show_df(mdf.round(3).apply(lambda c: c.map(lambda v: "n/a" if pd.isna(v) else str(v)) if c.isna().any() else c))
         if "RMSE" in mdf.columns:
             mdf = mdf.assign(Type=mdf[mdf.columns[0]].map(lambda n: "Baseline" if str(n).startswith("baseline") else "ML model"))
             show_chart(style_chart(alt.Chart(mdf).mark_bar(cornerRadius=5).encode(

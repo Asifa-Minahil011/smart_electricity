@@ -1,6 +1,6 @@
 # Optimization & Intelligence modules (Mina) - interfaces and integration notes
 
-Standalone logic. No Streamlit, no model code, nothing in `app.py` / `ui/` was touched.
+Standalone logic. No Streamlit and no model code in these modules. (A later PR adapted `app.py` and `ui/house3d.py` to the appliance-only evaluation.) Note: the household `limit_kw` examples below describe the module API; the app and `evaluate_savings` currently run without a household limit.
 All functions return JSON-friendly dicts (plain Python types).
 
 ## Common inputs
